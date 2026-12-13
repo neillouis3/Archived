@@ -6,10 +6,28 @@ import { getPostIfVisible } from "@lib/postAccess";
 import PostComments from "@lib/models/postComments";
 import { createNotification } from "@lib/createNotification";
 import { getActorFields } from "@lib/clerkActor";
+import { serializeComments } from "@lib/commentSerialize";
 
 const MAX_BODY = 2000;
+const DEFAULT_PAGE_SIZE = 20;
+const MAX_PAGE_SIZE = 50;
 
-export async function GET(_req, context) {
+function snippetOf(text) {
+  return text.length > 120 ? `${text.slice(0, 117)}…` : text;
+}
+
+/**
+ * GET /api/posts/:id/comments
+ *
+ * Query params:
+ *  - limit    page size (default 20, max 50)
+ *  - cursor   comment id to continue from
+ *  - parentId when set, returns replies to that top-level comment (oldest
+ *             first). Otherwise returns top-level comments (newest first).
+ *
+ * Response: { comments, nextCursor, hasMore }
+ */
+export async function GET(req, context) {
   try {
     await connection();
     const { userId: viewerClerkId } = await auth();
@@ -24,22 +42,47 @@ export async function GET(_req, context) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
 
+    const { searchParams } = new URL(req.url);
+    const limitRaw = parseInt(searchParams.get("limit") || "", 10);
+    const limit = Math.min(
+      Math.max(Number.isFinite(limitRaw) ? limitRaw : DEFAULT_PAGE_SIZE, 1),
+      MAX_PAGE_SIZE
+    );
+    const cursor = searchParams.get("cursor");
+    const parentIdRaw = searchParams.get("parentId");
+
+    if (cursor && !mongoose.Types.ObjectId.isValid(cursor)) {
+      return NextResponse.json({ error: "Invalid cursor" }, { status: 400 });
+    }
+    if (parentIdRaw && !mongoose.Types.ObjectId.isValid(parentIdRaw)) {
+      return NextResponse.json({ error: "Invalid parentId" }, { status: 400 });
+    }
+
     const postOid = new mongoose.Types.ObjectId(id);
-    const rows = await PostComments.find({ postId: postOid })
-      .sort({ createdAt: -1 })
-      .limit(50)
+    const isReplies = Boolean(parentIdRaw);
+    const filter = {
+      postId: postOid,
+      parentId: isReplies ? new mongoose.Types.ObjectId(parentIdRaw) : null,
+    };
+    if (cursor) {
+      filter._id = isReplies
+        ? { $gt: new mongoose.Types.ObjectId(cursor) }
+        : { $lt: new mongoose.Types.ObjectId(cursor) };
+    }
+
+    const rows = await PostComments.find(filter)
+      .sort({ _id: isReplies ? 1 : -1 })
+      .limit(limit + 1)
       .lean();
 
+    const hasMore = rows.length > limit;
+    const page = hasMore ? rows.slice(0, limit) : rows;
+    const comments = await serializeComments(page, viewerClerkId);
+
     return NextResponse.json({
-      comments: rows.map((c) => ({
-        _id: c._id,
-        authorClerkId: c.authorClerkId,
-        fullName: c.fullName,
-        username: c.username,
-        avatarUrl: c.avatarUrl,
-        body: c.body,
-        createdAt: c.createdAt,
-      })),
+      comments,
+      hasMore,
+      nextCursor: hasMore ? String(page[page.length - 1]._id) : null,
     });
   } catch (err) {
     console.error("GET comments", err);
@@ -47,6 +90,13 @@ export async function GET(_req, context) {
   }
 }
 
+/**
+ * POST /api/posts/:id/comments
+ * Body: { body: string, parentId?: string }
+ *
+ * `parentId` is the comment being replied to. If that comment is itself a
+ * reply, the new comment is attached to the same top-level thread.
+ */
 export async function POST(req, context) {
   try {
     await connection();
@@ -65,12 +115,43 @@ export async function POST(req, context) {
     if (!post) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
+    if (post.commentsDisabled) {
+      return NextResponse.json(
+        { error: "Comments are turned off for this post" },
+        { status: 403 }
+      );
+    }
 
     const body = await req.json();
     const text =
       typeof body.body === "string" ? body.body.trim().slice(0, MAX_BODY) : "";
     if (!text) {
       return NextResponse.json({ error: "body required" }, { status: 400 });
+    }
+
+    const postOid = new mongoose.Types.ObjectId(id);
+
+    // Resolve the thread when this is a reply.
+    let threadRootId = null;
+    let repliedTo = null;
+    if (body.parentId != null && body.parentId !== "") {
+      if (
+        typeof body.parentId !== "string" ||
+        !mongoose.Types.ObjectId.isValid(body.parentId)
+      ) {
+        return NextResponse.json({ error: "Invalid parentId" }, { status: 400 });
+      }
+      repliedTo = await PostComments.findOne({
+        _id: body.parentId,
+        postId: postOid,
+      }).lean();
+      if (!repliedTo) {
+        return NextResponse.json(
+          { error: "Comment you are replying to no longer exists" },
+          { status: 404 }
+        );
+      }
+      threadRootId = repliedTo.parentId ?? repliedTo._id;
     }
 
     const client = await clerkClient();
@@ -84,9 +165,12 @@ export async function POST(req, context) {
       ? `@${String(u.username).replace(/^@+/, "")}`
       : "";
 
-    const postOid = new mongoose.Types.ObjectId(id);
     const doc = await PostComments.create({
       postId: postOid,
+      parentId: threadRootId,
+      replyToUsername: repliedTo
+        ? repliedTo.username || repliedTo.fullName || ""
+        : "",
       authorClerkId: userId,
       fullName,
       username,
@@ -94,32 +178,48 @@ export async function POST(req, context) {
       body: text,
     });
 
-    const actor = await getActorFields(userId);
-    const snippet = text.length > 120 ? `${text.slice(0, 117)}…` : text;
-    await createNotification({
-      recipientClerkId: post.authorClerkId,
-      type: "comment",
-      actorClerkId: userId,
-      actorFullName: actor.actorFullName,
-      actorUsername: actor.actorUsername,
-      actorImageUrl: actor.actorImageUrl,
-      postId: postOid,
-      commentId: doc._id,
-      snippet,
-    });
+    // Notifications never block the response.
+    void (async () => {
+      try {
+        const actor = await getActorFields(userId);
+        const base = {
+          actorClerkId: userId,
+          actorFullName: actor.actorFullName,
+          actorUsername: actor.actorUsername,
+          actorImageUrl: actor.actorImageUrl,
+          postId: postOid,
+          commentId: doc._id,
+          snippet: snippetOf(text),
+        };
+        if (repliedTo) {
+          await createNotification({
+            ...base,
+            recipientClerkId: repliedTo.authorClerkId,
+            type: "reply",
+          });
+        }
+        // Post author hears about every new comment/reply, unless they were
+        // already notified as the person being replied to.
+        if (!repliedTo || repliedTo.authorClerkId !== post.authorClerkId) {
+          await createNotification({
+            ...base,
+            recipientClerkId: post.authorClerkId,
+            type: "comment",
+          });
+        }
+      } catch (err) {
+        console.error("POST comment notification", err);
+      }
+    })();
+
+    const [serialized] = await serializeComments(
+      [doc.toObject()],
+      userId
+    );
+    const commentCount = await PostComments.countDocuments({ postId: postOid });
 
     return NextResponse.json(
-      {
-        comment: {
-          _id: doc._id,
-          authorClerkId: doc.authorClerkId,
-          fullName: doc.fullName,
-          username: doc.username,
-          avatarUrl: doc.avatarUrl,
-          body: doc.body,
-          createdAt: doc.createdAt,
-        },
-      },
+      { comment: serialized, commentCount },
       { status: 201 }
     );
   } catch (err) {

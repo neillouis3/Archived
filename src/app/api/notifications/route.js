@@ -13,7 +13,14 @@ async function enrichNotifications(rows) {
   const postIds = [
     ...new Set(
       rows
-        .filter((n) => n.postId && (n.type === "like" || n.type === "comment"))
+        .filter(
+          (n) =>
+            n.postId &&
+            (n.type === "like" ||
+              n.type === "comment" ||
+              n.type === "reply" ||
+              n.type === "comment_like")
+        )
         .map((n) => n.postId)
     ),
   ];

@@ -5,7 +5,7 @@ const notificationsSchema = new mongoose.Schema(
     recipientClerkId: { type: String, required: true, index: true },
     type: {
       type: String,
-      enum: ["like", "comment", "follow", "repost"],
+      enum: ["like", "comment", "reply", "comment_like", "follow", "repost"],
       required: true,
     },
     actorClerkId: { type: String, required: true },

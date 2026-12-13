@@ -3,7 +3,7 @@ import Notifications from "./models/notifications";
 /**
  * @param {{
  *   recipientClerkId: string,
- *   type: 'like'|'comment'|'follow'|'repost',
+ *   type: 'like'|'comment'|'reply'|'comment_like'|'follow'|'repost',
  *   actorClerkId: string,
  *   actorFullName: string,
  *   actorUsername?: string,

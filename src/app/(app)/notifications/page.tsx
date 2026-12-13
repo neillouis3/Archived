@@ -43,8 +43,8 @@ const FILTERS: {
 function passesFilter(n: NotifRowData, filter: FilterKey): boolean {
   if (filter === "all") return true;
   if (filter === "follow") return n.type === "follow";
-  if (filter === "like") return n.type === "like";
-  if (filter === "comment") return n.type === "comment";
+  if (filter === "like") return n.type === "like" || n.type === "comment_like";
+  if (filter === "comment") return n.type === "comment" || n.type === "reply";
   return true;
 }
 
@@ -94,6 +94,13 @@ function labelFor(n: NotifRowData): string {
       const s = n.snippet.length > 80 ? `${n.snippet.slice(0, 77)}…` : n.snippet;
       return `commented: "${s}"`;
     }
+    case "reply": {
+      if (!n.snippet) return "replied to your comment.";
+      const s = n.snippet.length > 80 ? `${n.snippet.slice(0, 77)}…` : n.snippet;
+      return `replied: "${s}"`;
+    }
+    case "comment_like":
+      return "liked your comment.";
     case "follow":
       return "started following you.";
     default:
@@ -250,7 +257,13 @@ export default function NotificationsPage() {
 
 function NotificationRow({ n }: { n: NotifRowData }) {
   const { openPost } = usePostViewerOptional();
-  const hasPostThumb = n.postId && (n.type === "like" || n.type === "comment" || n.type === "repost");
+  const hasPostThumb =
+    n.postId &&
+    (n.type === "like" ||
+      n.type === "comment" ||
+      n.type === "reply" ||
+      n.type === "comment_like" ||
+      n.type === "repost");
 
   return (
     <li>

@@ -24,7 +24,9 @@ import {
 import { HugeiconsIcon, type IconSvgElement } from "@hugeicons/react";
 import { MessageCircleIcon, BookmarkIcon as LucideBookmarkIcon } from "lucide-react";
 import type { EditPostVisibility } from "@/components/editPostModal";
+import { PostCommentList } from "@/components/postCommentList";
 import { PostMediaCarousel } from "@/components/postMediaCarousel";
+import { usePostComments, type ReplyTarget } from "@/hooks/usePostComments";
 import {
   modalMediaBoxSize,
   parsePostAspectRatio,
@@ -39,16 +41,6 @@ import {
 const EditPostModal = dynamic(() => import("@/components/editPostModal"), {
   ssr: false,
 });
-
-type CommentRow = {
-  _id: string;
-  authorClerkId: string;
-  fullName: string;
-  username: string;
-  avatarUrl?: string;
-  body: string;
-  createdAt?: string;
-};
 
 function parseVisibility(v: unknown): EditPostVisibility {
   return v === "friends" || v === "private" ? v : "public";
@@ -379,9 +371,10 @@ export default function PostDetailModal({
   const [recentLikers, setRecentLikers] = useState<
     { clerkId: string; username: string; imageUrl: string }[]
   >([]);
-  const [comments, setComments] = useState<CommentRow[]>([]);
   const [commentText, setCommentText] = useState("");
   const [commentSubmitting, setCommentSubmitting] = useState(false);
+  const [replyTo, setReplyTo] = useState<ReplyTarget | null>(null);
+  const commentsApi = usePostComments(postId, Boolean(post), setCommentCount);
   const [likePending, setLikePending] = useState(false);
   const [savePending, setSavePending] = useState(false);
   const [repostPending, setRepostPending] = useState(false);
@@ -483,16 +476,10 @@ export default function PostDetailModal({
 
     void (async () => {
       try {
-        const [engRes, commentsRes] = await Promise.all([
-          fetch(`/api/posts/${encodeURIComponent(postId)}/engagement`, {
-            credentials: "include",
-            signal: ac.signal,
-          }),
-          fetch(`/api/posts/${encodeURIComponent(postId)}/comments`, {
-            credentials: "include",
-            signal: ac.signal,
-          }),
-        ]);
+        const engRes = await fetch(
+          `/api/posts/${encodeURIComponent(postId)}/engagement`,
+          { credentials: "include", signal: ac.signal }
+        );
 
         if (ac.signal.aborted) return;
 
@@ -508,13 +495,6 @@ export default function PostDetailModal({
           setRecentLikers(
             Array.isArray(data.recentLikers) ? data.recentLikers.slice(0, 3) : []
           );
-        }
-
-        if (commentsRes.ok) {
-          const data = await commentsRes.json();
-          if (ac.signal.aborted) return;
-          const rows = Array.isArray(data.comments) ? data.comments : [];
-          setComments([...rows].reverse());
         }
       } catch (e) {
         if ((e as Error).name === "AbortError") return;
@@ -652,21 +632,10 @@ export default function PostDetailModal({
     if (!signedIn || !postId || !t || commentSubmitting) return;
     setCommentSubmitting(true);
     try {
-      const res = await fetch(
-        `/api/posts/${encodeURIComponent(postId)}/comments`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          body: JSON.stringify({ body: t }),
-        }
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.comment) {
-        setComments((prev) => [...prev, data.comment]);
-        setCommentCount((c) => c + 1);
+      const ok = await commentsApi.submit(t, replyTo);
+      if (ok) {
         setCommentText("");
+        setReplyTo(null);
       }
     } finally {
       setCommentSubmitting(false);
@@ -872,51 +841,29 @@ export default function PostDetailModal({
                   </div>
                 ) : null}
 
-                {comments.length === 0 ? (
-                  <p className="py-6 text-center text-sm text-stone-300">
-                    No comments yet.
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-4">
-                    {comments.map((c) => {
-                      const handle = (c.username || c.fullName || "user").replace(
-                        /^@+/,
-                        ""
-                      );
-                      return (
-                        <div key={c._id} className="flex gap-3">
-                          <Link
-                            href={`/profile/${encodeURIComponent(c.authorClerkId)}`}
-                            className="shrink-0"
-                          >
-                            <img
-                              src={
-                                c.avatarUrl ||
-                                "https://i.pravatar.cc/150?u=placeholder"
-                              }
-                              alt=""
-                              className="h-8 w-8 rounded-full object-cover"
-                            />
-                          </Link>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm leading-snug text-stone-800 break-words">
-                              <Link
-                                href={`/profile/${encodeURIComponent(c.authorClerkId)}`}
-                                className="font-semibold hover:underline"
-                              >
-                                {handle}
-                              </Link>{" "}
-                              {c.body}
-                            </p>
-                            <p className="mt-1 text-xs text-stone-400">
-                              {formatRelativeTime(c.createdAt)}
-                            </p>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
+                <PostCommentList
+                  comments={commentsApi.comments}
+                  loaded={commentsApi.loaded}
+                  hasOlder={commentsApi.hasOlder}
+                  loadingOlder={commentsApi.loadingOlder}
+                  onLoadOlder={() => void commentsApi.loadOlder()}
+                  threads={commentsApi.threads}
+                  onToggleReplies={commentsApi.toggleReplies}
+                  onLoadMoreReplies={commentsApi.loadMoreReplies}
+                  viewerId={user?.id}
+                  postOwnerId={post.authorClerkId}
+                  canInteract={signedIn && !post.commentsDisabled}
+                  formatTime={formatRelativeTime}
+                  onReply={(target) => {
+                    setReplyTo(target);
+                    commentInputRef.current?.focus();
+                  }}
+                  onLike={(c) => {
+                    if (signedIn) void commentsApi.toggleLike(c);
+                  }}
+                  onEdit={commentsApi.edit}
+                  onDelete={commentsApi.remove}
+                />
               </div>
 
               <div className="shrink-0 border-t border-stone-200 px-4 py-3">
@@ -1020,36 +967,63 @@ export default function PostDetailModal({
                 ) : null}
               </div>
 
-              <div className="flex shrink-0 items-center gap-2 border-t border-stone-200 px-4 py-3">
-                {signedIn ? (
-                  <>
-                    <input
-                      ref={commentInputRef}
-                      value={commentText}
-                      onChange={(e) => setCommentText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
-                          e.preventDefault();
-                          void submitComment();
-                        }
-                      }}
-                      placeholder="Add a comment..."
-                      className="min-w-0 flex-1 bg-transparent text-sm text-stone-800 outline-none placeholder:text-stone-400"
-                    />
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      isDisabled={commentSubmitting || !commentText.trim()}
-                      isPending={commentSubmitting}
-                      onPress={() => void submitComment()}
-                      className="shrink-0 font-semibold text-sky-500 disabled:text-sky-300"
+              <div className="shrink-0 border-t border-stone-200">
+                {signedIn && replyTo && !post.commentsDisabled ? (
+                  <div className="flex items-center justify-between gap-2 bg-stone-50 px-4 py-1.5 text-xs text-stone-500">
+                    <span className="truncate">
+                      Replying to{" "}
+                      <span className="font-semibold text-stone-700">
+                        @{replyTo.handle}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Cancel reply"
+                      onClick={() => setReplyTo(null)}
+                      className="shrink-0 text-stone-400 hover:text-stone-700"
                     >
-                      Post
-                    </Button>
-                  </>
-                ) : (
-                  <p className="text-sm text-stone-400">Sign in to comment.</p>
-                )}
+                      <HugeiconsIcon icon={Cancel01Icon} size={14} strokeWidth={2} />
+                    </button>
+                  </div>
+                ) : null}
+                <div className="flex items-center gap-2 px-4 py-3">
+                  {!signedIn ? (
+                    <p className="text-sm text-stone-400">Sign in to comment.</p>
+                  ) : post.commentsDisabled ? (
+                    <p className="text-sm text-stone-400">
+                      Comments are turned off for this post.
+                    </p>
+                  ) : (
+                    <>
+                      <input
+                        ref={commentInputRef}
+                        value={commentText}
+                        maxLength={2000}
+                        onChange={(e) => setCommentText(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void submitComment();
+                          }
+                        }}
+                        placeholder={
+                          replyTo ? `Reply to @${replyTo.handle}...` : "Add a comment..."
+                        }
+                        className="min-w-0 flex-1 bg-transparent text-sm text-stone-800 outline-none placeholder:text-stone-400"
+                      />
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        isDisabled={commentSubmitting || !commentText.trim()}
+                        isPending={commentSubmitting}
+                        onPress={() => void submitComment()}
+                        className="shrink-0 font-semibold text-sky-500 disabled:text-sky-300"
+                      >
+                        {replyTo ? "Reply" : "Post"}
+                      </Button>
+                    </>
+                  )}
+                </div>
               </div>
 
               {isOwner ? (

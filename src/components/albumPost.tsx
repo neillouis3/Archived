@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Button, useOverlayState } from "@heroui/react";
+import { useOverlayState } from "@heroui/react";
 import {
   FavouriteIcon,
   MoreHorizontalIcon,
@@ -17,6 +17,7 @@ import { MessageCircleIcon, BookmarkIcon as LucideBookmarkIcon } from "lucide-re
 import type { EditPostVisibility } from "@/components/editPostModal";
 import { PostMediaCarousel } from "@/components/postMediaCarousel";
 import FollowButton from "@/components/FollowButton";
+import { usePostViewer } from "@/components/postViewerContext";
 
 const EditPostModal = dynamic(() => import("@/components/editPostModal"), {
   ssr: false,
@@ -210,20 +211,6 @@ function formatRelativeTime(dateStr?: string) {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
-function formatCommentTime(dateStr?: string) {
-  return formatRelativeTime(dateStr);
-}
-
-type CommentRow = {
-  _id: string;
-  authorClerkId: string;
-  fullName: string;
-  username: string;
-  avatarUrl?: string;
-  body: string;
-  createdAt?: string;
-};
-
 export type PostEngagementSnapshot = {
   likeCount: number;
   commentCount: number;
@@ -288,19 +275,11 @@ function ArchivePost({
   const [reposted, setReposted] = useState(() =>
     Boolean(initialEngagement?.repostedByMe)
   );
-  const [comments, setComments] = useState<CommentRow[]>([]);
   const [engagementLoading, setEngagementLoading] = useState(!initialEngagement);
-  const [commentsOpen, setCommentsOpen] = useState(false);
-  const [commentText, setCommentText] = useState("");
-  const [commentSubmitting, setCommentSubmitting] = useState(false);
   const [likePending, setLikePending] = useState(false);
   const [savePending, setSavePending] = useState(false);
   const [repostPending, setRepostPending] = useState(false);
-  const commentsLoadedRef = useRef(false);
-
-  useEffect(() => {
-    commentsLoadedRef.current = false;
-  }, [postId]);
+  const { openPost } = usePostViewer();
 
   useEffect(() => {
     if (initialEngagement != null) {
@@ -449,51 +428,9 @@ function ArchivePost({
     }
   }
 
-  async function submitComment() {
-    const t = commentText.trim();
-    if (!signedIn || !postId || !t || commentSubmitting) return;
-    setCommentSubmitting(true);
-    try {
-      const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/comments`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ body: t }),
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      if (data.comment) {
-        commentsLoadedRef.current = true;
-        setComments((prev) => [...prev, data.comment]);
-        setCommentCount((c) => c + 1);
-        setCommentText("");
-      }
-    } finally {
-      setCommentSubmitting(false);
-    }
-  }
-
-  function toggleComments() {
-    setCommentsOpen((prev) => {
-      const next = !prev;
-      if (next && postId && !commentsLoadedRef.current) {
-        void (async () => {
-          try {
-            const res = await fetch(`/api/posts/${encodeURIComponent(postId)}/comments`, {
-              credentials: "include",
-            });
-            if (!res.ok) return;
-            const data = await res.json();
-            const rows = Array.isArray(data.comments) ? data.comments : [];
-            commentsLoadedRef.current = true;
-            setComments([...rows].reverse());
-          } catch {
-            /* ignore */
-          }
-        })();
-      }
-      return next;
-    });
+  /** Comments live in the post modal (replies, likes, edit/delete, paging). */
+  function openComments() {
+    if (postId) openPost(postId);
   }
 
   const relativeTime = formatRelativeTime(createdAt);
@@ -622,13 +559,10 @@ function ArchivePost({
         <div className="flex h-6 w-10 shrink-0 items-center gap-1">
           <button
             type="button"
-            disabled={!isLoaded || !signedIn}
-            onClick={toggleComments}
-            title={!signedIn ? "Sign in to comment" : "Comments"}
-            aria-label={!signedIn ? "Sign in to comment" : "Comments"}
-            className={`grid size-6 shrink-0 place-items-center transition-colors disabled:opacity-40 ${
-              commentsOpen ? "text-stone-800" : "text-stone-500 hover:text-stone-800"
-            }`}
+            onClick={openComments}
+            title="Comments"
+            aria-label="Comments"
+            className="grid size-6 shrink-0 place-items-center text-stone-500 transition-colors hover:text-stone-800"
           >
             <ChatIcon />
           </button>
@@ -711,67 +645,10 @@ function ArchivePost({
         </p>
       )}
 
-      {commentsOpen && (
-          <div className="mt-3 pt-3 border-t border-stone-200/80 space-y-3">
-            <div className="flex flex-col gap-2 max-h-48 overflow-y-auto">
-              {comments.length === 0 ? (
-                <p className="text-sm text-stone-400">No comments yet.</p>
-              ) : (
-                comments.map((c) => (
-                  <div key={c._id} className="flex gap-2 text-sm">
-                    <Link href={`/profile/${encodeURIComponent(c.authorClerkId)}`} className="shrink-0">
-                      <img
-                        src={c.avatarUrl || "https://i.pravatar.cc/150?u=placeholder"}
-                        alt=""
-                        className="w-6 h-6 rounded-full object-cover"
-                      />
-                    </Link>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-stone-700">
-                        <Link
-                          href={`/profile/${encodeURIComponent(c.authorClerkId)}`}
-                          className="font-medium hover:underline"
-                        >
-                          {c.fullName}
-                        </Link>
-                        <span className="text-stone-300 text-sm ml-1">{formatCommentTime(c.createdAt)}</span>
-                      </p>
-                      <p className="text-stone-500 leading-snug break-words">{c.body}</p>
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-            {signedIn ? (
-              <div className="flex gap-2 items-end">
-                <textarea
-                  value={commentText}
-                  onChange={(e) => setCommentText(e.target.value)}
-                  placeholder="Add a comment…"
-                  rows={2}
-                  className="flex-1 min-w-0 bg-white border border-stone-200 rounded-xl px-3 py-2 text-sm text-stone-700 placeholder:text-stone-300 outline-none focus:border-stone-400 resize-none"
-                />
-                <Button
-                  variant="primary"
-                  size="sm"
-                  isDisabled={commentSubmitting || !commentText.trim()}
-                  isPending={commentSubmitting}
-                  onPress={submitComment}
-                  className="shrink-0"
-                >
-                  Post
-                </Button>
-              </div>
-            ) : (
-              <p className="text-sm text-stone-400">Sign in to comment.</p>
-            )}
-          </div>
-        )}
-
-      {!commentsOpen && commentCount > 0 && (
+      {commentCount > 0 && (
         <button
           type="button"
-          onClick={toggleComments}
+          onClick={openComments}
           className="text-sm text-stone-300 mt-1 hover:text-stone-500 transition-colors"
         >
           View {commentCount === 1 ? "1 comment" : `all ${commentCount} comments`}

@@ -3,6 +3,8 @@ import { NextResponse } from "next/server";
 import mongoose from "mongoose";
 import Posts from "@lib/models/posts";
 import Notifications from "@lib/models/notifications";
+import PostComments from "@lib/models/postComments";
+import CommentLikes from "@lib/models/commentLikes";
 import connection from "../../../../lib/mongo";
 import { getPostIfVisible } from "@lib/postAccess";
 import { embedEngagementInPosts } from "@lib/postEngagementBatch";
@@ -109,6 +111,8 @@ export async function DELETE(_req, context) {
     await Promise.all([
       Posts.deleteOne({ _id: id }),
       Notifications.deleteMany({ postId: id }),
+      PostComments.deleteMany({ postId: id }),
+      CommentLikes.deleteMany({ postId: id }),
     ]);
     return NextResponse.json({ ok: true }, { status: 200 });
   } catch (err) {
