@@ -44,6 +44,11 @@
   --foreground: #fafaf9;
 }
 
+/* Keep the scrollbar gutter reserved so locking body scroll (modals) doesn't shift the page. */
+html {
+  scrollbar-gutter: stable;
+}
+
 body {
   background: var(--background);
   color: var(--foreground);
