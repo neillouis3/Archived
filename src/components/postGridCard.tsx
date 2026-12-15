@@ -1,6 +1,7 @@
 "use client";
 
 import type React from "react";
+import Image from "next/image";
 import {
   Add01Icon,
   Copy01Icon,
@@ -9,6 +10,7 @@ import {
 import { HugeiconsIcon } from "@hugeicons/react";
 import { MessageCircleIcon } from "lucide-react";
 import { usePostViewerOptional } from "@/components/postViewerContext";
+import { isOptimizableMediaUrl, MEDIA_IMAGE } from "@/lib/mediaImage";
 
 type PostGridCardProps = {
   postId: string;
@@ -48,6 +50,14 @@ export function PostGridCard({
   className = "",
 }: PostGridCardProps) {
   const { openPost } = usePostViewerOptional();
+  const canOptimize = isOptimizableMediaUrl(src);
+  const { sizes, quality } = MEDIA_IMAGE.grid;
+  const imgClass = `object-cover ${
+    hoverOverlay ? "transition-transform duration-300 group-hover:scale-105" : ""
+  }`;
+  const imgStyle = hoverOverlay
+    ? { filter: "brightness(0.97) contrast(1.02) saturate(0.92)" }
+    : undefined;
 
   return (
     <button
@@ -56,20 +66,24 @@ export function PostGridCard({
       className={`relative aspect-square overflow-hidden group block w-full cursor-pointer bg-white ring-1 ring-stone-200/40 text-left ${className}`}
       aria-label={alt}
     >
-      <img
-        src={src}
-        alt={alt}
-        className={`h-full w-full object-cover ${
-          hoverOverlay
-            ? "transition-transform duration-300 group-hover:scale-105"
-            : ""
-        }`}
-        style={
-          hoverOverlay
-            ? { filter: "brightness(0.97) contrast(1.02) saturate(0.92)" }
-            : undefined
-        }
-      />
+      {canOptimize ? (
+        <Image
+          src={src}
+          alt={alt}
+          fill
+          sizes={sizes}
+          quality={quality}
+          className={imgClass}
+          style={imgStyle}
+        />
+      ) : (
+        <img
+          src={src}
+          alt={alt}
+          className={`h-full w-full ${imgClass}`}
+          style={imgStyle}
+        />
+      )}
 
       {hasMultiple ? (
         <span

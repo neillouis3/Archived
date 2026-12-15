@@ -1,6 +1,11 @@
 "use client";
 
+import Image from "next/image";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import {
+  isOptimizableMediaUrl,
+  MEDIA_IMAGE,
+} from "@/lib/mediaImage";
 import {
   clampPostAspectRatio,
   loadImageSize,
@@ -204,29 +209,56 @@ export function PostMediaCarousel({
       >
         {media.map((url, i) => {
           const nearActive = Math.abs(i - activeIndex) <= 1;
+          const imageAlt =
+            i === 0 ? alt : `${alt} (${i + 1} of ${media.length})`;
+          const mediaVariant = variant === "modal" ? "modal" : "feed";
+          const { sizes, quality } = MEDIA_IMAGE[mediaVariant];
+          const canOptimize = isOptimizableMediaUrl(url);
           return (
             <div
               key={`${url}-${i}`}
               className="relative h-full w-full shrink-0 snap-center snap-always"
             >
               {nearActive || i === 0 ? (
-                <img
-                  src={url}
-                  alt={i === 0 ? alt : `${alt} (${i + 1} of ${media.length})`}
-                  draggable={false}
-                  loading={i === 0 ? "eager" : "lazy"}
-                  decoding="async"
-                  className="h-full w-full select-none object-cover"
-                  style={IMAGE_FILTER}
-                  onLoad={
-                    i === 0
-                      ? (e) => {
-                          const el = e.currentTarget;
-                          applyNaturalSize(el.naturalWidth, el.naturalHeight);
-                        }
-                      : undefined
-                  }
-                />
+                canOptimize ? (
+                  <Image
+                    src={url}
+                    alt={imageAlt}
+                    fill
+                    sizes={sizes}
+                    quality={quality}
+                    priority={i === 0 && variant === "modal"}
+                    draggable={false}
+                    className="select-none object-cover"
+                    style={IMAGE_FILTER}
+                    onLoad={
+                      i === 0
+                        ? (e) => {
+                            const el = e.currentTarget;
+                            applyNaturalSize(el.naturalWidth, el.naturalHeight);
+                          }
+                        : undefined
+                    }
+                  />
+                ) : (
+                  <img
+                    src={url}
+                    alt={imageAlt}
+                    draggable={false}
+                    loading={i === 0 ? "eager" : "lazy"}
+                    decoding="async"
+                    className="h-full w-full select-none object-cover"
+                    style={IMAGE_FILTER}
+                    onLoad={
+                      i === 0
+                        ? (e) => {
+                            const el = e.currentTarget;
+                            applyNaturalSize(el.naturalWidth, el.naturalHeight);
+                          }
+                        : undefined
+                    }
+                  />
+                )
               ) : (
                 <div className="h-full w-full bg-stone-900" aria-hidden />
               )}

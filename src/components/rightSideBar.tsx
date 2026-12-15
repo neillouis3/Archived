@@ -1,6 +1,7 @@
 "use client";
 
 import { useUser } from "@clerk/nextjs";
+import Image from "next/image";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
@@ -12,6 +13,7 @@ import { ExploreSearchBar } from "@/components/exploreSearchBar";
 import { usePostViewerOptional } from "@/components/postViewerContext";
 import type { UserSearchHit } from "@/components/UserSearch";
 import { subscribeArchiveFeedRefresh } from "@/lib/feedRefresh";
+import { isOptimizableMediaUrl, MEDIA_IMAGE } from "@/lib/mediaImage";
 import {
   getSidebarCache,
   setSidebarCache,
@@ -51,6 +53,10 @@ function FeedThumb({
   title?: string;
 }) {
   const { openPost } = usePostViewerOptional();
+  const canOptimize = isOptimizableMediaUrl(src);
+  const { sizes, quality } = MEDIA_IMAGE.thumb;
+  const imgClass =
+    "object-cover will-change-transform [transform:translateZ(0)] transition-transform duration-200 ease-out group-hover:scale-105 group-focus-visible:scale-105";
   return (
     <button
       type="button"
@@ -58,13 +64,24 @@ function FeedThumb({
       title={title}
       className="group relative aspect-square overflow-hidden rounded-md bg-neutral-100 ring-1 ring-neutral-200/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-neutral-400"
     >
-      <img
-        src={src}
-        alt=""
-        loading="lazy"
-        decoding="async"
-        className="h-full w-full object-cover will-change-transform [transform:translateZ(0)] transition-transform duration-200 ease-out group-hover:scale-105 group-focus-visible:scale-105"
-      />
+      {canOptimize ? (
+        <Image
+          src={src}
+          alt=""
+          fill
+          sizes={sizes}
+          quality={quality}
+          className={imgClass}
+        />
+      ) : (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          className={`h-full w-full ${imgClass}`}
+        />
+      )}
     </button>
   );
 }
